@@ -46,9 +46,36 @@ async function legacyInitialize(port, id = 1) {
     }),
   });
   const raw = await response.text();
+  // A refused request has no JSON-RPC body, only a challenge header.
+  if (raw === "") return { status: response.status, body: null };
   const json = raw.startsWith("event:") ? raw.match(/^data: (.*)$/m)?.[1] : raw;
   assert.ok(json, `missing RPC payload: ${raw}`);
   return { status: response.status, body: JSON.parse(json) };
+}
+
+/** Modern `server/discover`, optionally with a bearer token. */
+function discover(port, token) {
+  return fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": "server/discover",
+      ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "server/discover",
+      params: {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "auth-test", version: "1.0.0" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
 }
 
 before(async () => {
@@ -113,4 +140,46 @@ test("unknown capabilities are rejected before a worker is spawned", async () =>
     supervisor.startWorker({ runtime: "v2", port: await freePort(), capabilities: ["nope"] }),
     (error) => error.code === "UNKNOWN_CAPABILITY" && /available: legacy/.test(error.message),
   );
+});
+
+test("the auth capability generates a token that gates /mcp", async () => {
+  await withWorker(["auth"], async (port, record) => {
+    assert.match(record.authToken ?? "", /^mock_[0-9a-f]{32}$/);
+
+    const anonymous = await discover(port);
+    assert.equal(anonymous.status, 401);
+    assert.match(anonymous.headers.get("www-authenticate") ?? "", /^Bearer /);
+
+    const wrong = await discover(port, "mock_wrong");
+    assert.equal(wrong.status, 401);
+
+    const authorized = await discover(port, record.authToken);
+    assert.equal(authorized.status, 200);
+    assert.ok((await authorized.json()).result.supportedVersions.includes("2026-07-28"));
+
+    // Legacy traffic goes through the same endpoint and is gated too.
+    assert.equal((await legacyInitialize(port)).status, 401);
+  });
+});
+
+test("a restart keeps the token, and auth stays off unless selected", async () => {
+  const port = await freePort();
+  const record = await supervisor.startWorker({ runtime: "v2", port, capabilities: ["auth"] });
+  try {
+    assert.equal((await supervisor.waitForWorker(record.id, 30_000)).ready, true);
+    const token = record.authToken;
+    await supervisor.stopWorker(record.id);
+    const restarted = await supervisor.startRecordedWorker(record.id);
+    assert.equal(restarted.authToken, token);
+    assert.equal((await supervisor.waitForWorker(record.id, 30_000)).ready, true);
+    assert.equal((await discover(port, token)).status, 200);
+  } finally {
+    await supervisor.stopWorker(record.id);
+    await supervisor.removeWorker(record.id, { stop: false });
+  }
+
+  await withWorker(undefined, async (openPort, openRecord) => {
+    assert.equal(openRecord.authToken, null);
+    assert.equal((await discover(openPort)).status, 200);
+  });
 });

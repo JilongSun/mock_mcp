@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { env } from "node:process";
 import { MCPServer, acceptedContent, inputRequired, inputResponse, text } from "mcp-use";
 import { z } from "zod";
@@ -39,6 +40,12 @@ function markdownResource(uri: URL, content: string) {
 // `process.env`, but keeps Node builtins external.
 const legacy: "stateless" | "reject" = env.MCP_LEGACY === "reject" ? "reject" : "stateless";
 
+/**
+ * Bearer token required on `/mcp` when the `auth` capability is enabled.
+ * Absent means the endpoint is open, which is the default for this mock.
+ */
+const authToken = env.MCP_AUTH_TOKEN?.trim() || null;
+
 export const server = new MCPServer({
   name: "enterprise-ops-hub",
   title: "Enterprise Operations Hub",
@@ -51,6 +58,26 @@ export const server = new MCPServer({
 });
 
 export default server;
+
+// ─── Bearer authentication ───────────────────────────────────────────
+// Registered on the MCP endpoint only, so the inspector and view assets stay
+// reachable while `/mcp` requires a token. This is deliberately not an OAuth
+// resource server: there is no protected-resource metadata or authorization
+// server discovery, so a client has to be handed the token out of band.
+if (authToken !== null) {
+  const expected = Buffer.from(`Bearer ${authToken}`);
+
+  server.use("/mcp", async (context, next) => {
+    const presented = Buffer.from(context.req.header("authorization") ?? "");
+    const ok = presented.length === expected.length && timingSafeEqual(presented, expected);
+    if (!ok) {
+      return context.body(null, 401, {
+        "WWW-Authenticate": 'Bearer realm="mock-mcp", error="invalid_token"',
+      });
+    }
+    await next();
+  });
+}
 
 // ─── Reusable Schemas ───────────────────────────────────────────────
 const userRowSchema = z.object({

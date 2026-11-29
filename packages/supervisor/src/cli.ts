@@ -367,6 +367,11 @@ ${capabilityHelp}
     console.log(`   Group:  ${groupId}`);
     console.log(`   Ports:  ${records.map((record) => record.port).join(", ")}`);
     console.log(`   Bind:   ${host}`);
+    for (const record of records) {
+      if (record.authToken) {
+        console.log(`   Token:  ${record.authToken}`);
+      }
+    }
     if (CAPABILITIES.length > 0) {
       const disabled = CAPABILITIES.filter((entry) => !capabilities.includes(entry.id));
       console.log(
@@ -497,6 +502,9 @@ ${capabilityHelp}
         );
         if (CAPABILITIES.length > 0) {
           console.log(`      caps: ${worker.capabilities.join(", ") || "none"}`);
+        }
+        if (worker.authToken) {
+          console.log(`      token: ${worker.authToken}`);
         }
         console.log(`      logs: ${worker.logFile}`);
       }

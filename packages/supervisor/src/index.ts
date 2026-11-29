@@ -60,6 +60,7 @@ export {
   getRuntime,
   isInspectorBuilt,
   listRuntimes,
+  requiresSecret,
   resolveCapabilities,
   resolveRuntimeCommand,
   type CapabilitySpec,

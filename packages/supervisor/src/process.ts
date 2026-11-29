@@ -249,7 +249,13 @@ export function workerEnv(
  */
 export function spawnDetachedWorker(
   runtime: ResolvedRuntime,
-  opts: { port: number; host: string; logFile: string; capabilities?: readonly string[] },
+  opts: {
+    port: number;
+    host: string;
+    logFile: string;
+    capabilities?: readonly string[];
+    authToken?: string | null;
+  },
 ): number {
   ensureRunDirs();
   const { cmd, args, shell } = resolveRuntimeCommand(runtime);
@@ -261,7 +267,11 @@ export function spawnDetachedWorker(
       env: workerEnv(
         opts.port,
         opts.host,
-        capabilityEnv(runtime, resolveCapabilities(runtime, opts.capabilities)),
+        capabilityEnv(
+          runtime,
+          resolveCapabilities(runtime, opts.capabilities),
+          opts.authToken ?? null,
+        ),
       ),
       detached: true,
       stdio: ["ignore", fd, fd],
@@ -287,11 +297,16 @@ export function spawnForegroundWorker(
   port: number,
   host: string,
   capabilities?: readonly string[],
+  authToken: string | null = null,
 ): ChildProcess {
   const { cmd, args, shell } = resolveRuntimeCommand(runtime);
   return spawn(cmd, [...args, ...workerStartArgs(runtime, port)], {
     cwd: runtime.packagePath,
-    env: workerEnv(port, host, capabilityEnv(runtime, resolveCapabilities(runtime, capabilities))),
+    env: workerEnv(
+      port,
+      host,
+      capabilityEnv(runtime, resolveCapabilities(runtime, capabilities), authToken),
+    ),
     stdio: "inherit",
     shell,
   });

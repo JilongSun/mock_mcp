@@ -39,6 +39,11 @@ export interface WorkerRecord {
   logFile: string;
   /** Enabled capability ids; `[]` means none were enabled for this worker. */
   capabilities: string[];
+  /**
+   * Bearer token for the `auth` capability, generated when the worker is
+   * created. `null` when no enabled capability needs a secret.
+   */
+  authToken: string | null;
   /** Reserved: protocol selection for this worker. */
   protocol: WorkerProtocol | null;
 }

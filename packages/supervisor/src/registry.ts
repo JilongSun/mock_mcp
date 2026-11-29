@@ -12,8 +12,9 @@ import { getRuntime, resolveCapabilities } from "./runtimes.js";
 import { LEGACY_STATE_FILE, LOG_DIR, STATE_FILE, ensureRunDirs } from "./paths.js";
 import type { RegistryState, WorkerRecord } from "./types.js";
 
-// v3 added `host`; v4 made `capabilities` an explicit enabled set ([] = none).
-const STATE_VERSION = 4;
+// v3 added `host`; v4 made `capabilities` an explicit enabled set ([] = none);
+// v5 added the generated `authToken`.
+const STATE_VERSION = 5;
 
 export function workerIdFor(port: number): string {
   return `w-${port}`;
@@ -63,6 +64,7 @@ function migrateLegacy(raw: string): RegistryState | null {
           groupId: job.id,
           logFile: job.logFile,
           capabilities: [],
+          authToken: null,
           protocol: null,
         });
       }
@@ -81,7 +83,11 @@ let registryFault: string | null = null;
 
 /** Fill in fields added after a record was written. */
 function normalizeWorker(worker: WorkerRecord, version: number): WorkerRecord {
-  const normalized = { ...worker, host: worker.host ?? LOOPBACK_HOST };
+  const normalized = {
+    ...worker,
+    host: worker.host ?? LOOPBACK_HOST,
+    authToken: worker.authToken ?? null,
+  };
   // Before v4 an empty list meant "runtime defaults", not "no capabilities".
   if (version < 4 && normalized.capabilities.length === 0) {
     const runtime = getRuntime(normalized.runtime);

@@ -12,6 +12,7 @@ import {
   isAllowedHost,
   type AccessUrl,
 } from "./network.js";
+import { randomBytes } from "node:crypto";
 import {
   hasAncestor,
   isAlive,
@@ -40,6 +41,7 @@ import {
   getRuntime,
   isInspectorBuilt,
   listRuntimes,
+  requiresSecret,
   resolveCapabilities,
   type ResolvedRuntime,
 } from "./runtimes.js";
@@ -97,6 +99,20 @@ function resolveRequestedCapabilities(
   } catch (err) {
     throw new SupervisorError("UNKNOWN_CAPABILITY", (err as Error).message, 400);
   }
+}
+
+/** A URL-safe token that cannot be confused with a real credential. */
+function newAuthToken(): string {
+  return `mock_${randomBytes(16).toString("hex")}`;
+}
+
+/**
+ * The secret a worker must start with. Generated once, then reused so a
+ * restart never invalidates a token someone already configured.
+ */
+function authTokenFor(runtime: ResolvedRuntime, capabilities: readonly string[], current: string | null): string | null {
+  if (!requiresSecret(runtime, capabilities)) return null;
+  return current ?? newAuthToken();
 }
 
 function requireRuntime(id: string): ResolvedRuntime {
@@ -178,6 +194,7 @@ export async function startWorker(options: StartWorkerOptions): Promise<WorkerRe
     groupId: options.groupId ?? groupIdFor(1, options.port),
     logFile: logFileFor(id),
     capabilities,
+    authToken: authTokenFor(runtime, capabilities, null),
     protocol: options.protocol ?? null,
   };
 
@@ -186,6 +203,7 @@ export async function startWorker(options: StartWorkerOptions): Promise<WorkerRe
     host: record.host,
     logFile: record.logFile,
     capabilities: record.capabilities,
+    authToken: record.authToken,
   });
   invalidatePortOwnership(record.port);
   return upsertWorker(record);
@@ -370,18 +388,22 @@ export async function restartWorker(id: string): Promise<WorkerRecord> {
     );
   }
 
+  // A record written before the token existed must not restart unauthenticated.
+  const authToken = authTokenFor(runtime, record.capabilities, record.authToken);
   const now = new Date().toISOString();
   const pid = spawnDetachedWorker(runtime, {
     port: record.port,
     host: record.host,
     logFile: record.logFile,
     capabilities: record.capabilities,
+    authToken,
   });
   invalidatePortOwnership(record.port);
 
   return (
     patchWorker(id, {
       pid,
+      authToken,
       desiredState: "running",
       startedAt: now,
       updatedAt: now,
@@ -418,18 +440,25 @@ export async function startRecordedWorker(id: string): Promise<WorkerRecord> {
     );
   }
 
+  const authToken = authTokenFor(runtime, record.capabilities, record.authToken);
   const now = new Date().toISOString();
   const pid = spawnDetachedWorker(runtime, {
     port: record.port,
     host: record.host,
     logFile: record.logFile,
     capabilities: record.capabilities,
+    authToken,
   });
   invalidatePortOwnership(record.port);
 
   return (
-    patchWorker(id, { pid, desiredState: "running", startedAt: now, updatedAt: now }) ??
-    record
+    patchWorker(id, {
+      pid,
+      authToken,
+      desiredState: "running",
+      startedAt: now,
+      updatedAt: now,
+    }) ?? record
   );
 }
 

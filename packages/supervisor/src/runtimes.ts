@@ -20,6 +20,12 @@ export interface CapabilitySpec {
   env?: Record<string, string>;
   /** Environment variables applied when it is disabled. */
   envDisabled?: Record<string, string>;
+  /**
+   * When enabled, the supervisor injects the worker's generated secret into
+   * this environment variable. The secret is stored on the record so it stays
+   * stable across restarts.
+   */
+  secretEnv?: string;
 }
 
 export interface ProtocolSpec {
@@ -86,6 +92,17 @@ const RUNTIME_SPECS: WorkerRuntimeSpec[] = [
         env: { MCP_LEGACY: "stateless" },
         envDisabled: { MCP_LEGACY: "reject" },
       },
+      {
+        id: "auth",
+        label: "Require a bearer token",
+        description:
+          "Reject requests to /mcp without `Authorization: Bearer <token>`. The console generates the token and shows it in the worker details.",
+        defaultEnabled: false,
+        // Anything inherited from the parent process must not accidentally
+        // switch authentication on, so the disabled case clears it explicitly.
+        envDisabled: { MCP_AUTH_TOKEN: "" },
+        secretEnv: "MCP_AUTH_TOKEN",
+      },
     ],
     protocols: [],
   },
@@ -113,14 +130,31 @@ export function resolveCapabilities(
   return [...new Set(requested)];
 }
 
+/**
+ * Whether any enabled capability needs the worker's generated secret.
+ *
+ * Callers generate the secret before spawning so `capabilityEnv` can inject it.
+ */
+export function requiresSecret(
+  runtime: ResolvedRuntime,
+  enabled: readonly string[],
+): boolean {
+  return runtime.capabilities.some(
+    (spec) => spec.secretEnv !== undefined && enabled.includes(spec.id),
+  );
+}
+
 /** Environment implied by a resolved capability set. */
 export function capabilityEnv(
   runtime: ResolvedRuntime,
   enabled: readonly string[],
+  secret: string | null = null,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const spec of runtime.capabilities) {
-    Object.assign(env, enabled.includes(spec.id) ? spec.env : spec.envDisabled);
+    const on = enabled.includes(spec.id);
+    Object.assign(env, on ? spec.env : spec.envDisabled);
+    if (on && spec.secretEnv !== undefined && secret) env[spec.secretEnv] = secret;
   }
   return env;
 }
