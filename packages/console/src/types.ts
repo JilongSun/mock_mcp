@@ -47,6 +47,8 @@ export interface WorkerDto {
   logFile: string;
   /** Enabled capability ids; `[]` means none. */
   capabilities: string[];
+  /** Bearer token for the `auth` capability; null when it is not enabled. */
+  authToken: string | null;
   /** Reserved: protocol selection for this worker. */
   protocol: { mcpVersion: string; legacy?: string } | null;
 }

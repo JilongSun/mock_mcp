@@ -81,6 +81,7 @@ function toDto(view: WorkerView): WorkerDto {
     groupId: view.groupId,
     logFile: view.logFile,
     capabilities: view.capabilities,
+    authToken: view.authToken,
     protocol: view.protocol,
   };
 }

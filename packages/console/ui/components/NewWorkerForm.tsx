@@ -42,10 +42,14 @@ export function NewWorkerForm({
     if (runtime && port === "") setPort(String(runtime.defaultPort));
   }, [runtime, port]);
 
-  // Capability choices belong to a runtime, so switching runtimes starts clean.
+  // Capability choices belong to a runtime, so switching runtimes resets to its defaults.
   useEffect(() => {
-    setDisabledCapabilities([]);
-  }, [runtimeId]);
+    setDisabledCapabilities(
+      (runtimes.find((entry) => entry.id === runtimeId)?.capabilities ?? [])
+        .filter((capability) => !capability.defaultEnabled)
+        .map((capability) => capability.id),
+    );
+  }, [runtimeId, runtimes]);
 
   // Preview which ports auto-assignment would pick, so nobody is surprised by it.
   useEffect(() => {

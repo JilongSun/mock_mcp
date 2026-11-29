@@ -214,6 +214,27 @@ export function WorkerDetail({
           )}
         </section>
 
+        {worker.authToken !== null && (
+          <section className="mt-3 rounded-lg border border-line bg-surface-muted p-3">
+            <div className="text-[12.5px] font-medium text-ink-soft">
+              {t("detail.authToken")}
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-ink-faint">
+              {t("detail.authTokenHint")}
+            </p>
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5">
+              <code className="mono min-w-0 break-all text-[12px] text-ink-soft">
+                {worker.authToken}
+              </code>
+              <CopyButton
+                value={worker.authToken}
+                ariaLabel={t("detail.authToken")}
+                className="shrink-0"
+              />
+            </div>
+          </section>
+        )}
+
         <div className="mt-6 flex items-center gap-2">
           <h3 className="text-[11px] uppercase tracking-wider text-ink-faint">
             {t("detail.reserved")}

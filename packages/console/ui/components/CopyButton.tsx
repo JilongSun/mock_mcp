@@ -6,6 +6,8 @@ interface CopyButtonProps {
   /** Shown on hover, so a compact button still explains what it copies. */
   title?: string;
   label?: string;
+  /** Accessible name; defaults to "copy URL". */
+  ariaLabel?: string;
   className?: string;
 }
 
@@ -42,7 +44,7 @@ async function writeClipboard(value: string): Promise<boolean> {
   }
 }
 
-export function CopyButton({ value, title, label, className = "" }: CopyButtonProps) {
+export function CopyButton({ value, title, label, ariaLabel, className = "" }: CopyButtonProps) {
   const { t } = useI18n();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | null>(null);
@@ -74,7 +76,7 @@ export function CopyButton({ value, title, label, className = "" }: CopyButtonPr
       className={`btn btn-sm ${state === "copied" ? "border-ok-line text-ok" : ""} ${className}`}
       onClick={copy}
       title={title ?? value}
-      aria-label={title ?? t("action.copyUrl")}
+      aria-label={ariaLabel ?? title ?? t("action.copyUrl")}
     >
       {state === "idle" ? "⧉" : state === "copied" ? "✓" : "!"}
       {text && <span>{text}</span>}

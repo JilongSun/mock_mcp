@@ -136,6 +136,11 @@ const DICT = {
     zh: "该 worker 启动时启用的能力。新增 worker 时可选择，已在运行的 worker 需重建后生效。",
     en: "Capabilities this worker started with. Choose them when creating a worker; changing them requires re-creating it.",
   },
+  "detail.authToken": { zh: "鉴权 token", en: "Bearer token" },
+  "detail.authTokenHint": {
+    zh: "客户端需携带 Authorization: Bearer <token>。Inspector 在 Connection Settings 里手填。重启 worker 不会改变它。",
+    en: "Clients must send Authorization: Bearer <token>. Enter it under Connection Settings in the inspector. Restarting the worker keeps the same token.",
+  },
   "detail.protocol": { zh: "MCP 协议版本", en: "MCP protocol version" },
   "detail.protocolHint": {
     zh: "选择该 worker 使用 MCP v1 还是 v2。当前由运行时决定。",
