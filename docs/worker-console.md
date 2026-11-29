@@ -259,9 +259,14 @@ pnpm build:v2:inspector   # instead of pnpm build:v2
   would itself be an optional thing to test.
 - **Per-worker capabilities.** Runtimes declare the capability groups they support; the new-worker
   form shows them as checkboxes and the selection is stored on the record and applied on every
-  start/restart. Today `v2` exposes one: `legacy` (MCP v1 compatibility, on by default). Disabling
-  it starts the worker modern-only, so 2025-era requests get `-32022 Unsupported protocol version`.
-  The CLI mirrors this with `-c/--capabilities <ids>` and `--no-legacy`.
+  start/restart. `v2` exposes `legacy` (MCP v1 compatibility, on by default) and `auth` (bearer token
+  on `/mcp`, off by default). A capability that declares a `secretEnv` makes the supervisor generate
+  a token once, store it as `authToken` on the record, and inject it on every spawn — the panel shows
+  it with a copy button. The CLI mirrors this with `-c/--capabilities <ids>`, `--no-legacy`, and
+  prints the token from `start`/`status`.
+- **Auth is static-token only.** There is no OAuth provider, so `/mcp` answers `401` +
+  `WWW-Authenticate: Bearer` and clients must be handed the token. The inspector and view assets stay
+  public; to use the inspector, add the token under **Custom Headers** on a new connection.
 - **Protocol override is still reserved.** `protocol: null` means "decided by the runtime"; the
   detail panel shows the field read-only.
 

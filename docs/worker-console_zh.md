@@ -234,11 +234,15 @@ pnpm build:v2:inspector   # 用它代替 pnpm build:v2
   `registry: { ok: false, fault }`，UI 显示警示条。文件本身不会被修改，修好（或删除）后下一次
   轮询即可恢复。
 - **默认回环，按需开局域网。** `--host` 只接受 `127.0.0.1` 或 `0.0.0.0`，其他取值直接拒绝。
-  这是一个 mock/测试工具，因此不内置鉴权 —— 鉴权本身将来更适合作为一个可选的测试能力。
+  鉴权是可选的 `auth` 能力（默认关闭），见下一条。
 - **per-worker capability 已可用。** 运行时声明自己支持的能力组；新增 worker 表单以勾选框展示，
-  选择结果记录在 worker 记录中，并在每次启动/重启时生效。目前 `v2` 提供一个：`legacy`
-  （MCP v1 兼容，默认开启）。取消勾选后 worker 以 modern-only 启动，2025 时代的请求会收到
-  `-32022 Unsupported protocol version`。CLI 对应 `-c/--capabilities <ids>` 与 `--no-legacy`。
+  选择结果记录在 worker 记录中，并在每次启动/重启时生效。`v2` 提供 `legacy`（MCP v1 兼容，
+  默认开启）与 `auth`（`/mcp` 要求 bearer token，默认关闭）。声明了 `secretEnv` 的能力会让
+  supervisor 生成一次 token、以 `authToken` 记录在 worker 上，并在每次启动时注入；详情面板展示
+  并支持复制。CLI 对应 `-c/--capabilities <ids>`、`--no-legacy`，并在 `start`/`status` 打印 token。
+- **鉴权只有静态 token。** 没有 OAuth provider，`/mcp` 返回 `401` + `WWW-Authenticate: Bearer`，
+  token 必须另行提供。调试台与视图静态资源保持开放；用调试台时需在新建连接里通过
+  **Custom Headers** 添加 token。
 - **per-worker 协议覆盖仍为预留。** `protocol: null` 表示“由运行时决定”，详情面板只读展示。
 
 ---

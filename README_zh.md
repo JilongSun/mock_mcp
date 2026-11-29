@@ -99,12 +99,27 @@ pnpm stop:v1 -- --port 8760     # 只停止该端口上的 worker
 v2 同样支持 `run:v2`、`start:v2`、`status:v2` 和 `stop:v2`，默认端口为 `8770`。
 状态和停止命令只作用于所选运行时。
 
-能力在启动时选择。v2 提供 `legacy`（MCP v1 兼容），默认开启。需要 modern-only 时关闭它：
+能力在启动时选择。v2 提供两个，其中 `auth` 默认关闭：
+
+| 能力 | 默认 | 作用 |
+|---|---|---|
+| `legacy` | 开启 | 服务 2025 时代的 HTTP 客户端；关闭后仅服务现代协议 |
+| `auth` | 关闭 | `/mcp` 必须携带 `Authorization: Bearer <token>` |
 
 ```bash
-pnpm start:v2 -- --no-legacy        # 旧客户端会收到 -32022 Unsupported protocol version
-pnpm start:v2 -- -c legacy          # 显式列表；-c "" 表示全部关闭
+pnpm start:v2 -- --no-legacy          # 旧客户端会收到 -32022 Unsupported protocol version
+pnpm start:v2 -- -c legacy,auth       # 兼容旧客户端，同时要求 bearer token
+pnpm start:v2 -- -c ""                # 全部关闭：仅现代协议、无鉴权
 ```
+
+启用 `auth` 后由 supervisor 生成 token（`mock_` + 32 位十六进制），`start`/`status` 会打印，
+且重启后保持不变；控制台详情面板展示并支持复制。这是**静态 token 校验，不是 OAuth 资源服务器**：
+没有 protected-resource metadata、发现流程和 step-up，客户端必须另行获得 token。缺少 token 的
+`/mcp` 请求返回 `401` 与 `WWW-Authenticate: Bearer`；调试台和视图静态资源不受限制。
+
+在开启鉴权的情况下使用内置调试台：**新建**一个 server 条目（先填 URL），再用
+**Custom Headers → Add** 添加 `Authorization: Bearer <token>` 后连接。自动连接无法提供 token，
+只会报 OAuth 错误。
 
 控制台的**新增 worker**表单提供同样的勾选项，详情面板展示已记录的能力集合。
 修改能力需要重启或重建 worker。

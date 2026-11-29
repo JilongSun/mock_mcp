@@ -104,13 +104,29 @@ vice versa.
 The same commands are available as `run:v2`, `start:v2`, `status:v2`, and `stop:v2`;
 v2 defaults to port `8770`. Status and stop are scoped to the selected runtime.
 
-Capabilities are chosen at startup. v2 exposes one, `legacy` (MCP v1 compatibility), which is on by
-default. Disable it for a modern-only worker:
+Capabilities are chosen at startup. v2 exposes two, both off unless selected for `auth`:
+
+| Capability | Default | Effect |
+|---|---|---|
+| `legacy` | on | Serve 2025-era HTTP clients; disabling gives modern-only serving |
+| `auth` | off | Require `Authorization: Bearer <token>` on `/mcp` |
 
 ```bash
-pnpm start:v2 -- --no-legacy        # 2025-era clients get -32022 Unsupported protocol version
-pnpm start:v2 -- -c legacy          # explicit list; -c "" disables everything
+pnpm start:v2 -- --no-legacy          # 2025-era clients get -32022 Unsupported protocol version
+pnpm start:v2 -- -c legacy,auth       # modern + legacy, with a bearer token
+pnpm start:v2 -- -c ""                # nothing enabled: modern-only, no auth
 ```
+
+With `auth` enabled the supervisor generates the token (`mock_` + 32 hex chars), prints it from
+`start`/`status`, and keeps it across restarts. The console shows it with a copy button in the worker
+details. This is a **static token check, not an OAuth resource server**: there is no protected-resource
+metadata, discovery or step-up flow, so a client has to be handed the token out of band. Every request
+to `/mcp` without it gets `401` plus `WWW-Authenticate: Bearer`; the inspector and view assets stay
+open.
+
+To use the bundled inspector with auth on, connect a **new** server entry (fill the URL first), then
+**Custom Headers → Add** `Authorization: Bearer <token>` and connect. Auto-connect cannot supply the
+token and reports an OAuth error instead.
 
 The console offers the same choice as checkboxes in **New worker** and shows the recorded set in the
 worker details. Restart or re-create a worker to change its capabilities.
