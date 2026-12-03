@@ -16,8 +16,8 @@ mock_mcp/
 │   ├── shared/        # @mock-mcp/shared     — mock data & utilities
 │   ├── supervisor/    # @mock-mcp/supervisor — worker registry & lifecycle
 │   ├── console/       # @mock-mcp/console    — multi-worker web console
-│   ├── v1/            # @mock-mcp/v1         — mcp-use@1.32.1 server
-│   └── v2/            # @mock-mcp/v2         — mcp-use@2.10.0 server
+│   ├── v1/            # @mock-mcp/v1         — mcp-use@1.34.8 server
+│   └── v2/            # @mock-mcp/v2         — mcp-use@2.13.1 server
 ├── public/            # Static assets
 ├── docs/              # Tool reference, capability docs & ADRs
 └── README.md
@@ -314,7 +314,7 @@ Use v1 when those legacy interactions or stdio are required.
 
 ## Runtime and Build Strategy
 
-The `v1` package name identifies the pinned `mcp-use@1.32.1` runtime; it does not identify a legacy MCP Apps protocol. The server exposes SEP-1865 `ui.resourceUri` metadata, and widgets use the MCP Apps bridge rather than the OpenAI compatibility provider.
+The `v1` package name identifies the pinned `mcp-use@1.34.8` runtime; it does not identify a legacy MCP Apps protocol. The server exposes SEP-1865 `ui.resourceUri` metadata, and widgets use the MCP Apps bridge rather than the OpenAI compatibility provider.
 
 Each workspace package owns its compiled output:
 

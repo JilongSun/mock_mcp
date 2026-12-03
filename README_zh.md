@@ -16,8 +16,8 @@ mock_mcp/
 │   ├── shared/        # @mock-mcp/shared     — mock 数据与工具函数
 │   ├── supervisor/    # @mock-mcp/supervisor — worker 注册表与生命周期
 │   ├── console/       # @mock-mcp/console    — 多 worker 管理控制台
-│   ├── v1/            # @mock-mcp/v1         — mcp-use@1.32.1 服务器
-│   └── v2/            # @mock-mcp/v2         — mcp-use@2.10.0 服务器
+│   ├── v1/            # @mock-mcp/v1         — mcp-use@1.34.8 服务器
+│   └── v2/            # @mock-mcp/v2         — mcp-use@2.13.1 服务器
 ├── public/            # 静态资源
 ├── docs/              # 工具参考、能力文档与 ADR
 └── README.md
@@ -296,7 +296,7 @@ roots、elicitation 和 sampling 仍可能被报告为不支持。需要这些�
 
 ## 运行时与构建策略
 
-`v1` 这个包名标识的是锁定版本 `mcp-use@1.32.1` 运行时，并不代表某个旧版的 MCP Apps 协议。该服务器暴露 SEP-1865 的 `ui.resourceUri` 元数据，小组件使用 MCP Apps bridge，而非 OpenAI 兼容性提供者。
+`v1` 这个包名标识的是锁定版本 `mcp-use@1.34.8` 运行时，并不代表某个旧版的 MCP Apps 协议。该服务器暴露 SEP-1865 的 `ui.resourceUri` 元数据，小组件使用 MCP Apps bridge，而非 OpenAI 兼容性提供者。
 
 每个 workspace 包各自管理其编译产物：
 
