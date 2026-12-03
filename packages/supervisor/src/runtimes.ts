@@ -61,7 +61,7 @@ export interface ResolvedRuntime extends Omit<WorkerRuntimeSpec, "packageDir"> {
 const RUNTIME_SPECS: WorkerRuntimeSpec[] = [
   {
     id: "v1",
-    label: "v1 · mcp-use 1.32.1",
+    label: "v1 · mcp-use 1.34.8",
     description:
       "Enterprise Operations Hub on the pinned mcp-use 1.x runtime (SEP-1865 widgets).",
     packageDir: "packages/v1",

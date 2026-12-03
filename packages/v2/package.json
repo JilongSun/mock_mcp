@@ -29,7 +29,7 @@
     "@mock-mcp/supervisor": "workspace:*",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.0.5",
-    "mcp-use": "2.10.0",
+    "mcp-use": "2.13.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "tailwindcss": "^4.2.0",
