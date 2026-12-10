@@ -468,34 +468,109 @@ server.tool(
   }
 );
 
-// ─── 15. slow-operation (Progress reporting) ──────────────────────────
+// ─── 15. audit-warehouse-inventory (long-running scan) ────────────────
+// Real warehouse audits are slow: each SKU's counted quantity has to come back
+// from that site's warehouse system before it can be compared with the
+// catalogue. The scan runs in batches, which is what the progress notifications
+// report.
+const WAREHOUSES = ["manhattan-dc", "brooklyn-dc", "queens-dc"] as const;
+
+/** Stable pseudo-random bucket, so a given SKU always reconciles the same way. */
+function inventoryNoise(seed: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+const inventoryDiscrepancySchema = z.object({
+  productId: z.string(),
+  name: z.string(),
+  systemStock: z.number(),
+  countedStock: z.number(),
+  delta: z.number(),
+});
+
 server.tool(
   {
-    name: "slow-operation",
-    description: "Simulate a long-running operation with progress notifications. Tests the progress reporting capability.",
+    name: "audit-warehouse-inventory",
+    description:
+      "Scan a warehouse's counted stock against catalogue inventory and return every discrepancy. The scan is genuinely slow — each batch waits on that site's warehouse system — so it reports per-batch progress and one structured log line per batch.",
     schema: z.object({
-      steps: z.number().min(3).max(20).optional().default(5).describe("Number of simulated steps"),
+      warehouse: z.enum(WAREHOUSES).optional().default("manhattan-dc").describe("Warehouse site to audit"),
+      category: z.enum(["Electronics", "Furniture", "Accessories"]).optional().describe("Restrict the audit to a single product category"),
+      batchSize: z.number().min(1).max(12).optional().default(4).describe("SKUs scanned per batch; the resulting batch count drives progress reporting"),
     }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    outputSchema: z.object({ completed: z.boolean(), steps: z.number(), elapsedMs: z.number(), note: z.string() }),
+    outputSchema: z.object({
+      warehouse: z.enum(WAREHOUSES),
+      category: z.string().nullable(),
+      skusAudited: z.number(),
+      batches: z.number(),
+      matched: z.number(),
+      discrepancies: z.array(inventoryDiscrepancySchema),
+      elapsedMs: z.number(),
+      note: z.string(),
+    }),
   },
   async (params, ctx) => {
-    const startTime = Date.now();
-    const steps = params.steps;
+    const startedAt = Date.now();
+    const scope = params.category
+      ? mockProducts.filter((product) => product.category === params.category)
+      : mockProducts;
+    const batchSize = params.batchSize;
+    const batches = Math.max(1, Math.ceil(scope.length / batchSize));
 
-    for (let i = 1; i <= steps; i++) {
-      await mockDelay(300, 800);
-      if (ctx.reportProgress) {
-        await ctx.reportProgress(i, steps, `Step ${i} of ${steps} completed`);
+    const discrepancies: z.infer<typeof inventoryDiscrepancySchema>[] = [];
+    // In this runtime `reportProgress` only exists when the client sent a token.
+    const progressReported = typeof ctx.reportProgress === "function";
+
+    for (let batch = 1; batch <= batches; batch += 1) {
+      const slice = scope.slice((batch - 1) * batchSize, batch * batchSize);
+      const batchStartedAt = Date.now();
+      await mockDelay(200, 500);
+
+      for (const product of slice) {
+        const noise = inventoryNoise(`${params.warehouse}:${product.id}`);
+        if (noise % 5 !== 0) continue;
+        const drift = ((noise >>> 3) % 7) - 3 || 1;
+        discrepancies.push({
+          productId: product.id,
+          name: product.name,
+          systemStock: product.stock,
+          countedStock: Math.max(0, product.stock + drift),
+          delta: drift,
+        });
       }
-      await ctx.log("info", `slow-operation: step ${i}/${steps} done`);
+
+      if (ctx.reportProgress) {
+        await ctx.reportProgress(
+          batch,
+          batches,
+          `Scanned batch ${batch}/${batches} (${slice.length} SKU${slice.length === 1 ? "" : "s"})`,
+        );
+      }
+      await ctx.log(
+        "info",
+        `audit ${params.warehouse}: batch ${batch}/${batches} reconciled in ${Date.now() - batchStartedAt}ms`,
+        "inventory-audit",
+      );
     }
 
+    const matched = scope.length - discrepancies.length;
     return object({
-      completed: true,
-      steps,
-      elapsedMs: Date.now() - startTime,
-      note: `Completed ${steps} steps with progress reporting.${ctx.reportProgress ? "" : " Progress reporting was not requested by the client."}`,
+      warehouse: params.warehouse,
+      category: params.category ?? null,
+      skusAudited: scope.length,
+      batches,
+      matched,
+      discrepancies,
+      elapsedMs: Date.now() - startedAt,
+      note: `Audited ${scope.length} SKU(s) at ${params.warehouse} across ${batches} batch(es): ${matched} matched, ${discrepancies.length} discrepancy(ies).${
+        progressReported ? " Progress was reported." : " Progress reporting was not requested by the client."
+      }`,
     });
   }
 );

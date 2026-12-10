@@ -46,7 +46,33 @@ const legacy: "stateless" | "reject" = env.MCP_LEGACY === "reject" ? "reject" : 
  */
 const authToken = env.MCP_AUTH_TOKEN?.trim() || null;
 
-export const server = new MCPServer({
+/** Syslog severities, ordered from most to least verbose (RFC 5424). */
+const LOG_SEVERITIES = [
+  "debug",
+  "info",
+  "notice",
+  "warning",
+  "error",
+  "critical",
+  "alert",
+  "emergency",
+] as const;
+
+type LogSeverity = (typeof LOG_SEVERITIES)[number];
+
+/** Hono request variables shared between the HTTP middleware and tool callbacks. */
+type RequestVariables = {
+  Variables: {
+    /**
+     * Log level the caller asked for through
+     * `_meta["io.modelcontextprotocol/logLevel"]`, or `null` when it asked for
+     * none — which means the server must stay silent.
+     */
+    requestedLogLevel: LogSeverity | null;
+  };
+};
+
+export const server = new MCPServer<never, RequestVariables>({
   name: "enterprise-ops-hub",
   title: "Enterprise Operations Hub",
   version: "1.0.0",
@@ -77,6 +103,49 @@ if (authToken !== null) {
     }
     await next();
   });
+}
+
+// ─── Log level (per-request) ─────────────────────────────────────────
+// 2026-07-28 replaced `logging/setLevel` with `_meta["io.modelcontextprotocol/logLevel"]`
+// and requires the server to stay silent when that field is absent. The SDK
+// lifts the key off `_meta` before callbacks run, so the raw body is the only
+// place left to read it: parse a clone in HTTP middleware (the request itself
+// must stay untouched for the SDK) and hand the value to callbacks through the
+// Hono context.
+const LOG_LEVEL_META_KEY = "io.modelcontextprotocol/logLevel";
+
+function isLogSeverity(value: unknown): value is LogSeverity {
+  return typeof value === "string" && (LOG_SEVERITIES as readonly string[]).includes(value);
+}
+
+/** Lowest severity the request asked for, across a single or batch payload. */
+async function requestedLogLevel(request: Request): Promise<LogSeverity | null> {
+  if (request.method !== "POST") return null;
+
+  let payload: unknown;
+  try {
+    payload = await request.clone().json();
+  } catch {
+    return null;
+  }
+
+  for (const message of Array.isArray(payload) ? payload : [payload]) {
+    const level = (message as { params?: { _meta?: Record<string, unknown> } } | null)
+      ?.params?._meta?.[LOG_LEVEL_META_KEY];
+    if (isLogSeverity(level)) return level;
+  }
+  return null;
+}
+
+server.use("/mcp", async (context, next) => {
+  context.set("requestedLogLevel", await requestedLogLevel(context.req.raw));
+  await next();
+});
+
+/** Whether a message at `level` clears the level the caller asked for. */
+function logLevelAllows(level: LogSeverity, requested: LogSeverity | null): boolean {
+  if (requested === null) return false;
+  return LOG_SEVERITIES.indexOf(level) >= LOG_SEVERITIES.indexOf(requested);
 }
 
 // ─── Reusable Schemas ───────────────────────────────────────────────
@@ -537,36 +606,134 @@ export const getUserContext = server.tool(
   }
 );
 
-// ─── 15. slow-operation (Progress reporting) ──────────────────────────
-export const slowOperation = server.tool(
+// ─── 15. audit-warehouse-inventory (long-running scan) ────────────────
+// Real warehouse audits are slow: each SKU's counted quantity has to come back
+// from that site's warehouse system before it can be compared with the
+// catalogue. The scan runs in batches, which is what the progress notifications
+// report. Notifications are opt-in — see `req.requestedLogLevel` below and the
+// progress token gate inside `ctx.reportProgress`.
+const WAREHOUSES = ["manhattan-dc", "brooklyn-dc", "queens-dc"] as const;
+
+/** Stable pseudo-random bucket, so a given SKU always reconciles the same way. */
+function inventoryNoise(seed: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+const inventoryDiscrepancySchema = z.object({
+  productId: z.string(),
+  name: z.string(),
+  systemStock: z.number(),
+  countedStock: z.number(),
+  delta: z.number(),
+});
+
+export const auditWarehouseInventory = server.tool(
   {
-    name: "slow-operation",
-    description: "Simulate a long-running operation with progress notifications. Tests the progress reporting capability.",
+    name: "audit-warehouse-inventory",
+    description:
+      "Scan a warehouse's counted stock against catalogue inventory and return every discrepancy. The scan is genuinely slow — each batch waits on that site's warehouse system — so it reports per-batch progress and emits one structured log line per batch, but only when the client asks for them.",
     schema: z.object({
-      steps: z.number().min(3).max(20).optional().default(5).describe("Number of simulated steps"),
+      warehouse: z
+        .enum(WAREHOUSES)
+        .optional()
+        .default("manhattan-dc")
+        .describe("Warehouse site to audit"),
+      category: z
+        .enum(["Electronics", "Furniture", "Accessories"])
+        .optional()
+        .describe("Restrict the audit to a single product category"),
+      batchSize: z
+        .number()
+        .min(1)
+        .max(12)
+        .optional()
+        .default(4)
+        .describe("SKUs scanned per batch; the resulting batch count drives progress reporting"),
     }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
-    outputSchema: z.object({ completed: z.boolean(), steps: z.number(), elapsedMs: z.number(), note: z.string() }),
+    outputSchema: z.object({
+      warehouse: z.enum(WAREHOUSES),
+      category: z.string().nullable(),
+      skusAudited: z.number(),
+      batches: z.number(),
+      matched: z.number(),
+      discrepancies: z.array(inventoryDiscrepancySchema),
+      elapsedMs: z.number(),
+      note: z.string(),
+    }),
   },
   async (params, ctx) => {
-    const startTime = Date.now();
-    const steps = params.steps;
+    const startedAt = Date.now();
+    const scope = params.category
+      ? mockProducts.filter((product) => product.category === params.category)
+      : mockProducts;
+    const batchSize = params.batchSize;
+    const batches = Math.max(1, Math.ceil(scope.length / batchSize));
+    const requestedLogLevel = ctx.get("requestedLogLevel");
 
+    const discrepancies: z.infer<typeof inventoryDiscrepancySchema>[] = [];
     let progressReported = false;
-    for (let i = 1; i <= steps; i++) {
-      await mockDelay(300, 800);
-      progressReported = await ctx.reportProgress(i, steps, `Step ${i} of ${steps} completed`) || progressReported;
-      await ctx.sendLog("info", `slow-operation: step ${i}/${steps} done`);
+    let logsSent = 0;
+
+    for (let batch = 1; batch <= batches; batch += 1) {
+      const slice = scope.slice((batch - 1) * batchSize, batch * batchSize);
+      const batchStartedAt = Date.now();
+      await mockDelay(200, 500);
+
+      for (const product of slice) {
+        const noise = inventoryNoise(`${params.warehouse}:${product.id}`);
+        if (noise % 5 !== 0) continue;
+        const drift = ((noise >>> 3) % 7) - 3 || 1;
+        discrepancies.push({
+          productId: product.id,
+          name: product.name,
+          systemStock: product.stock,
+          countedStock: Math.max(0, product.stock + drift),
+          delta: drift,
+        });
+      }
+
+      progressReported =
+        (await ctx.reportProgress(
+          batch,
+          batches,
+          `Scanned batch ${batch}/${batches} (${slice.length} SKU${slice.length === 1 ? "" : "s"})`,
+        )) || progressReported;
+
+      if (logLevelAllows("info", requestedLogLevel)) {
+        await ctx.sendLog(
+          "info",
+          `audit ${params.warehouse}: batch ${batch}/${batches} reconciled in ${Date.now() - batchStartedAt}ms`,
+          "inventory-audit",
+        );
+        logsSent += 1;
+      }
     }
 
+    const matched = scope.length - discrepancies.length;
+    const requested = [
+      progressReported ? "progress streamed" : "progress not requested",
+      logsSent > 0 ? `${logsSent} log line(s) sent` : "logging not requested",
+    ].join(", ");
+
     return object({
-      completed: true,
-      steps,
-      elapsedMs: Date.now() - startTime,
-      note: `Completed ${steps} steps.${progressReported ? " Progress was reported." : " Progress reporting was not requested by the client."}`,
+      warehouse: params.warehouse,
+      category: params.category ?? null,
+      skusAudited: scope.length,
+      batches,
+      matched,
+      discrepancies,
+      elapsedMs: Date.now() - startedAt,
+      note: `Audited ${scope.length} SKU(s) at ${params.warehouse} across ${batches} batch(es): ${matched} matched, ${discrepancies.length} discrepancy(ies). ${requested}.`,
     });
   }
 );
+
 
 // ─── In-memory order mutation log (mock — cleared on restart) ────────
 // Interactive widgets mutate `mockOrders` in place, so every accepted change is also pushed here
