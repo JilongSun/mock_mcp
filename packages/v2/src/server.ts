@@ -105,7 +105,7 @@ if (authToken !== null) {
   });
 }
 
-// ─── Log level (per-request) ─────────────────────────────────────────
+// ─── Log level (per-request, with a legacy fallback) ─────────────────
 // 2026-07-28 replaced `logging/setLevel` with `_meta["io.modelcontextprotocol/logLevel"]`
 // and requires the server to stay silent when that field is absent. The SDK
 // lifts the key off `_meta` before callbacks run, so the raw body is the only
@@ -118,27 +118,61 @@ function isLogSeverity(value: unknown): value is LogSeverity {
   return typeof value === "string" && (LOG_SEVERITIES as readonly string[]).includes(value);
 }
 
-/** Lowest severity the request asked for, across a single or batch payload. */
-async function requestedLogLevel(request: Request): Promise<LogSeverity | null> {
-  if (request.method !== "POST") return null;
+/**
+ * Level a 2025-era client asked for through `logging/setLevel`.
+ *
+ * The stateless legacy shim rebuilds the server per request, so neither the SDK
+ * nor a session can hold this. The mock remembers the most recent request for
+ * the process — enough to exercise the opt-in path, and still silent until a
+ * client actually asks.
+ */
+let legacyLogLevel: LogSeverity | null = null;
+
+interface LogPolicy {
+  /** Level to apply to this request's tool callbacks, or `null` for silence. */
+  level: LogSeverity | null;
+}
+
+/** Resolve the log policy from a single or batched JSON-RPC payload. */
+async function readLogPolicy(request: Request): Promise<LogPolicy> {
+  if (request.method !== "POST") return { level: null };
 
   let payload: unknown;
   try {
     payload = await request.clone().json();
   } catch {
-    return null;
+    return { level: null };
   }
 
+  let modern = false;
+  let fromMeta: LogSeverity | null = null;
+  let setLevel: LogSeverity | null = null;
+
   for (const message of Array.isArray(payload) ? payload : [payload]) {
-    const level = (message as { params?: { _meta?: Record<string, unknown> } } | null)
-      ?.params?._meta?.[LOG_LEVEL_META_KEY];
-    if (isLogSeverity(level)) return level;
+    const { method, params } = (message ?? {}) as {
+      method?: unknown;
+      params?: { _meta?: Record<string, unknown>; level?: unknown };
+    };
+    const meta = params?._meta ?? {};
+
+    if (method === "logging/setLevel" && isLogSeverity(params?.level)) {
+      setLevel = params.level;
+      continue;
+    }
+    if (typeof meta["io.modelcontextprotocol/protocolVersion"] === "string") modern = true;
+    const level = meta[LOG_LEVEL_META_KEY];
+    if (isLogSeverity(level)) fromMeta = level;
   }
-  return null;
+
+  if (setLevel !== null) legacyLogLevel = setLevel;
+
+  // Modern requests opt in per request; legacy ones inherit the last setLevel.
+  return { level: modern ? fromMeta : fromMeta ?? legacyLogLevel };
 }
 
 server.use("/mcp", async (context, next) => {
-  context.set("requestedLogLevel", await requestedLogLevel(context.req.raw));
+  const policy = await readLogPolicy(context.req.raw);
+  context.set("requestedLogLevel", policy.level);
   await next();
 });
 
