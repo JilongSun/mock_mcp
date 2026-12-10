@@ -183,6 +183,21 @@ Audits a warehouse's counted stock against the product catalogue in batches — 
 operation, because each batch waits on that site's warehouse system. It returns the discrepancy list
 plus totals, and reports one progress step per batch.
 
+`batchSize` doubles as a **duration knob**. A batch is one bulk WMS transaction, and every scanned SKU
+is de-duplicated against the rest of its batch, so per-SKU verification cost grows with the batch:
+runtime ≈ `SKUs × batchSize × 40 ms`. With the 12 mock products that is roughly:
+
+| `batchSize` | Batches | Runtime |
+|---|---|---|
+| 1 | 12 | ~0.5 s |
+| 4 (default) | 3 | ~1.9 s |
+| 6 | 2 | ~2.9 s |
+| 12 | 1 | ~5.8 s |
+
+Pick a large batch to exercise long-running-task handling (progress, timeouts, cancellation) and a
+small one to keep the round trip quick. Narrowing `category` also shortens the run, because fewer SKUs
+are scanned.
+
 Progress is **opt-in and off by default** (2026-07-28 semantics): without a `progressToken` in the
 `_meta` of `tools/call`, no `notifications/progress` is emitted and the call returns a plain JSON
 body. The tool never emits `notifications/message`, so a request carrying only

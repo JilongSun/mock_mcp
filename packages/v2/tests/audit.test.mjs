@@ -15,7 +15,7 @@ const META = {
 };
 
 /** Call the audit tool, returning its content type plus decoded SSE notifications. */
-async function callAudit(meta = {}) {
+async function callAudit(meta = {}, args = { warehouse: "brooklyn-dc", batchSize: 4 }) {
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -31,7 +31,7 @@ async function callAudit(meta = {}) {
       method: "tools/call",
       params: {
         name: "audit-warehouse-inventory",
-        arguments: { warehouse: "brooklyn-dc", batchSize: 4 },
+        arguments: args,
         _meta: { ...META, ...meta },
       },
     }),
@@ -155,4 +155,22 @@ test("the audit reports deterministic discrepancies", async () => {
     assert.equal(entry.countedStock, entry.systemStock + entry.delta);
     assert.ok(entry.countedStock >= 0);
   }
+});
+
+test("runtime grows with batchSize, so it doubles as a duration knob", async () => {
+  const { result: small } = await callAudit({}, { category: "Electronics", batchSize: 1 });
+  const { result: large } = await callAudit({}, { category: "Electronics", batchSize: 5 });
+
+  const smallMs = small.structuredContent.elapsedMs;
+  const largeMs = large.structuredContent.elapsedMs;
+
+  // 5 SKUs: 5 x 1 x 40ms vs 5 x 5 x 40ms of simulated verification work.
+  assert.ok(smallMs < 800, `batchSize 1 should stay quick, took ${smallMs}ms`);
+  assert.ok(
+    largeMs > smallMs * 2,
+    `batchSize 5 must be markedly slower than batchSize 1 (${largeMs}ms vs ${smallMs}ms)`,
+  );
+  assert.equal(small.structuredContent.batches, 5);
+  assert.equal(large.structuredContent.batches, 1);
+  assert.match(large.structuredContent.note, /batch\(es\) of 5:/);
 });

@@ -543,7 +543,22 @@ export const getUserContext = server.tool(
 // catalogue. The scan runs in batches, which is what the progress notifications
 // report. Progress is opt-in: `ctx.reportProgress` only emits when the request
 // carried a progress token.
+//
+// Runtime scales with `batchSize`: a batch is one bulk WMS transaction, and each
+// scanned SKU is de-duplicated against every other SKU in the same transaction,
+// so per-SKU verification cost grows linearly with the batch. Pick a large
+// batch for a long task, a small one to keep the round trip short.
 const WAREHOUSES = ["manhattan-dc", "brooklyn-dc", "queens-dc"] as const;
+
+/** Simulated cost of one SKU-vs-SKU comparison inside a batch. */
+const SCAN_COMPARE_MS = 40;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wall-clock budget for scanning `skus` items in batches of `batchSize`. */
+function scanBudgetMs(skus: number, batchSize: number): number {
+  return skus * batchSize * SCAN_COMPARE_MS;
+}
 
 /** Stable pseudo-random bucket, so a given SKU always reconciles the same way. */
 function inventoryNoise(seed: string): number {
@@ -584,7 +599,9 @@ export const auditWarehouseInventory = server.tool(
         .max(12)
         .optional()
         .default(4)
-        .describe("SKUs scanned per batch; the resulting batch count drives progress reporting"),
+        .describe(
+          "SKUs per bulk scan transaction. Runtime grows with this value (each SKU is de-duplicated against the whole batch): 1 is fastest, 12 is the longest run. Also sets how many progress steps are emitted.",
+        ),
     }),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     outputSchema: z.object({
@@ -605,13 +622,15 @@ export const auditWarehouseInventory = server.tool(
       : mockProducts;
     const batchSize = params.batchSize;
     const batches = Math.max(1, Math.ceil(scope.length / batchSize));
+    // Spread the whole scan budget across the batches so progress ticks evenly.
+    const perBatchMs = Math.round(scanBudgetMs(scope.length, batchSize) / batches);
 
     const discrepancies: z.infer<typeof inventoryDiscrepancySchema>[] = [];
     let progressReported = false;
 
     for (let batch = 1; batch <= batches; batch += 1) {
       const slice = scope.slice((batch - 1) * batchSize, batch * batchSize);
-      await mockDelay(200, 500);
+      await sleep(perBatchMs);
 
       for (const product of slice) {
         const noise = inventoryNoise(`${params.warehouse}:${product.id}`);
@@ -645,7 +664,7 @@ export const auditWarehouseInventory = server.tool(
       matched,
       discrepancies,
       elapsedMs: Date.now() - startedAt,
-      note: `Audited ${scope.length} SKU(s) at ${params.warehouse} across ${batches} batch(es): ${matched} matched, ${discrepancies.length} discrepancy(ies).${progress}`,
+      note: `Audited ${scope.length} SKU(s) at ${params.warehouse} across ${batches} batch(es) of ${batchSize}: ${matched} matched, ${discrepancies.length} discrepancy(ies).${progress}`,
     });
   }
 );
