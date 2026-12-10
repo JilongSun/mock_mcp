@@ -147,7 +147,7 @@ Each tool gracefully degrades when the bridge does not forward the required capa
 | 14 | `summarize-text` | `sampling` | Returns `supported: false`; also catches client rejection |
 | 15 | `list-client-capabilities` | `capabilities` | Always works — shows what bridge actually forwards |
 | 16 | `get-user-context` | `user context` | Returns `user: null` if identity not forwarded |
-| 17 | `audit-warehouse-inventory` | `progress`, `logging` | Runs silently unless the client opts in |
+| 17 | `audit-warehouse-inventory` | `progress` | Runs silently unless the client sends a progress token |
 
 ---
 
@@ -177,22 +177,16 @@ Returns the full `ClientCapabilities` object, client info (name, version), and u
 
 Returns `ctx.client.user()` — subject, locale, timezone, location. Verifies the bridge forwards the host's user identity.
 
-### Progress and logging (`audit-warehouse-inventory`)
+### Progress (`audit-warehouse-inventory`)
 
 Audits a warehouse's counted stock against the product catalogue in batches — a genuinely slow
 operation, because each batch waits on that site's warehouse system. It returns the discrepancy list
-plus totals, and reports one progress step and one structured log line per batch.
+plus totals, and reports one progress step per batch.
 
-Both channels are **opt-in and off by default** (2026-07-28 semantics):
-
-| Option | Where | Effect when absent |
-|--------|-------|--------------------|
-| `progressToken` | `_meta` of `tools/call` | No `notifications/progress`; the call returns a plain JSON body |
-| `io.modelcontextprotocol/logLevel` | `_meta` of `tools/call` | No `notifications/message` at all (the spec forbids emitting without it) |
-
-Only `info`-level log lines are produced, so a requested level above `info` (`notice`…`emergency`)
-suppresses them while still allowing progress to stream. The result's `note` states which channels
-were actually used.
+Progress is **opt-in and off by default** (2026-07-28 semantics): without a `progressToken` in the
+`_meta` of `tools/call`, no `notifications/progress` is emitted and the call returns a plain JSON
+body. The tool never emits `notifications/message`, so a request carrying only
+`io.modelcontextprotocol/logLevel` stays on the JSON path.
 
 ### Location Search Defaults (`get-location-info`)
 

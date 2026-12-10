@@ -46,33 +46,7 @@ const legacy: "stateless" | "reject" = env.MCP_LEGACY === "reject" ? "reject" : 
  */
 const authToken = env.MCP_AUTH_TOKEN?.trim() || null;
 
-/** Syslog severities, ordered from most to least verbose (RFC 5424). */
-const LOG_SEVERITIES = [
-  "debug",
-  "info",
-  "notice",
-  "warning",
-  "error",
-  "critical",
-  "alert",
-  "emergency",
-] as const;
-
-type LogSeverity = (typeof LOG_SEVERITIES)[number];
-
-/** Hono request variables shared between the HTTP middleware and tool callbacks. */
-type RequestVariables = {
-  Variables: {
-    /**
-     * Log level the caller asked for through
-     * `_meta["io.modelcontextprotocol/logLevel"]`, or `null` when it asked for
-     * none — which means the server must stay silent.
-     */
-    requestedLogLevel: LogSeverity | null;
-  };
-};
-
-export const server = new MCPServer<never, RequestVariables>({
+export const server = new MCPServer({
   name: "enterprise-ops-hub",
   title: "Enterprise Operations Hub",
   version: "1.0.0",
@@ -103,83 +77,6 @@ if (authToken !== null) {
     }
     await next();
   });
-}
-
-// ─── Log level (per-request, with a legacy fallback) ─────────────────
-// 2026-07-28 replaced `logging/setLevel` with `_meta["io.modelcontextprotocol/logLevel"]`
-// and requires the server to stay silent when that field is absent. The SDK
-// lifts the key off `_meta` before callbacks run, so the raw body is the only
-// place left to read it: parse a clone in HTTP middleware (the request itself
-// must stay untouched for the SDK) and hand the value to callbacks through the
-// Hono context.
-const LOG_LEVEL_META_KEY = "io.modelcontextprotocol/logLevel";
-
-function isLogSeverity(value: unknown): value is LogSeverity {
-  return typeof value === "string" && (LOG_SEVERITIES as readonly string[]).includes(value);
-}
-
-/**
- * Level a 2025-era client asked for through `logging/setLevel`.
- *
- * The stateless legacy shim rebuilds the server per request, so neither the SDK
- * nor a session can hold this. The mock remembers the most recent request for
- * the process — enough to exercise the opt-in path, and still silent until a
- * client actually asks.
- */
-let legacyLogLevel: LogSeverity | null = null;
-
-interface LogPolicy {
-  /** Level to apply to this request's tool callbacks, or `null` for silence. */
-  level: LogSeverity | null;
-}
-
-/** Resolve the log policy from a single or batched JSON-RPC payload. */
-async function readLogPolicy(request: Request): Promise<LogPolicy> {
-  if (request.method !== "POST") return { level: null };
-
-  let payload: unknown;
-  try {
-    payload = await request.clone().json();
-  } catch {
-    return { level: null };
-  }
-
-  let modern = false;
-  let fromMeta: LogSeverity | null = null;
-  let setLevel: LogSeverity | null = null;
-
-  for (const message of Array.isArray(payload) ? payload : [payload]) {
-    const { method, params } = (message ?? {}) as {
-      method?: unknown;
-      params?: { _meta?: Record<string, unknown>; level?: unknown };
-    };
-    const meta = params?._meta ?? {};
-
-    if (method === "logging/setLevel" && isLogSeverity(params?.level)) {
-      setLevel = params.level;
-      continue;
-    }
-    if (typeof meta["io.modelcontextprotocol/protocolVersion"] === "string") modern = true;
-    const level = meta[LOG_LEVEL_META_KEY];
-    if (isLogSeverity(level)) fromMeta = level;
-  }
-
-  if (setLevel !== null) legacyLogLevel = setLevel;
-
-  // Modern requests opt in per request; legacy ones inherit the last setLevel.
-  return { level: modern ? fromMeta : fromMeta ?? legacyLogLevel };
-}
-
-server.use("/mcp", async (context, next) => {
-  const policy = await readLogPolicy(context.req.raw);
-  context.set("requestedLogLevel", policy.level);
-  await next();
-});
-
-/** Whether a message at `level` clears the level the caller asked for. */
-function logLevelAllows(level: LogSeverity, requested: LogSeverity | null): boolean {
-  if (requested === null) return false;
-  return LOG_SEVERITIES.indexOf(level) >= LOG_SEVERITIES.indexOf(requested);
 }
 
 // ─── Reusable Schemas ───────────────────────────────────────────────
@@ -644,8 +541,8 @@ export const getUserContext = server.tool(
 // Real warehouse audits are slow: each SKU's counted quantity has to come back
 // from that site's warehouse system before it can be compared with the
 // catalogue. The scan runs in batches, which is what the progress notifications
-// report. Notifications are opt-in — see `req.requestedLogLevel` below and the
-// progress token gate inside `ctx.reportProgress`.
+// report. Progress is opt-in: `ctx.reportProgress` only emits when the request
+// carried a progress token.
 const WAREHOUSES = ["manhattan-dc", "brooklyn-dc", "queens-dc"] as const;
 
 /** Stable pseudo-random bucket, so a given SKU always reconciles the same way. */
@@ -708,15 +605,12 @@ export const auditWarehouseInventory = server.tool(
       : mockProducts;
     const batchSize = params.batchSize;
     const batches = Math.max(1, Math.ceil(scope.length / batchSize));
-    const requestedLogLevel = ctx.get("requestedLogLevel");
 
     const discrepancies: z.infer<typeof inventoryDiscrepancySchema>[] = [];
     let progressReported = false;
-    let logsSent = 0;
 
     for (let batch = 1; batch <= batches; batch += 1) {
       const slice = scope.slice((batch - 1) * batchSize, batch * batchSize);
-      const batchStartedAt = Date.now();
       await mockDelay(200, 500);
 
       for (const product of slice) {
@@ -738,22 +632,10 @@ export const auditWarehouseInventory = server.tool(
           batches,
           `Scanned batch ${batch}/${batches} (${slice.length} SKU${slice.length === 1 ? "" : "s"})`,
         )) || progressReported;
-
-      if (logLevelAllows("info", requestedLogLevel)) {
-        await ctx.sendLog(
-          "info",
-          `audit ${params.warehouse}: batch ${batch}/${batches} reconciled in ${Date.now() - batchStartedAt}ms`,
-          "inventory-audit",
-        );
-        logsSent += 1;
-      }
     }
 
     const matched = scope.length - discrepancies.length;
-    const requested = [
-      progressReported ? "progress streamed" : "progress not requested",
-      logsSent > 0 ? `${logsSent} log line(s) sent` : "logging not requested",
-    ].join(", ");
+    const progress = progressReported ? " Progress was streamed." : "";
 
     return object({
       warehouse: params.warehouse,
@@ -763,7 +645,7 @@ export const auditWarehouseInventory = server.tool(
       matched,
       discrepancies,
       elapsedMs: Date.now() - startedAt,
-      note: `Audited ${scope.length} SKU(s) at ${params.warehouse} across ${batches} batch(es): ${matched} matched, ${discrepancies.length} discrepancy(ies). ${requested}.`,
+      note: `Audited ${scope.length} SKU(s) at ${params.warehouse} across ${batches} batch(es): ${matched} matched, ${discrepancies.length} discrepancy(ies).${progress}`,
     });
   }
 );

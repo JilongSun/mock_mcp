@@ -497,7 +497,7 @@ server.tool(
   {
     name: "audit-warehouse-inventory",
     description:
-      "Scan a warehouse's counted stock against catalogue inventory and return every discrepancy. The scan is genuinely slow — each batch waits on that site's warehouse system — so it reports per-batch progress and one structured log line per batch.",
+      "Scan a warehouse's counted stock against catalogue inventory and return every discrepancy. The scan is genuinely slow — each batch waits on that site's warehouse system — so it reports per-batch progress when the client asks for it.",
     schema: z.object({
       warehouse: z.enum(WAREHOUSES).optional().default("manhattan-dc").describe("Warehouse site to audit"),
       category: z.enum(["Electronics", "Furniture", "Accessories"]).optional().describe("Restrict the audit to a single product category"),
@@ -529,7 +529,6 @@ server.tool(
 
     for (let batch = 1; batch <= batches; batch += 1) {
       const slice = scope.slice((batch - 1) * batchSize, batch * batchSize);
-      const batchStartedAt = Date.now();
       await mockDelay(200, 500);
 
       for (const product of slice) {
@@ -552,11 +551,6 @@ server.tool(
           `Scanned batch ${batch}/${batches} (${slice.length} SKU${slice.length === 1 ? "" : "s"})`,
         );
       }
-      await ctx.log(
-        "info",
-        `audit ${params.warehouse}: batch ${batch}/${batches} reconciled in ${Date.now() - batchStartedAt}ms`,
-        "inventory-audit",
-      );
     }
 
     const matched = scope.length - discrepancies.length;

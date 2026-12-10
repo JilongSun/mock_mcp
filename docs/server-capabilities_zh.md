@@ -144,7 +144,7 @@ bridge 在 Hermes 与 mock server 之间转发 MCP 协议消息。
 | 14 | `summarize-text` | `sampling` | 返回 `supported: false`；同时会捕获客户端拒绝的情况 |
 | 15 | `list-client-capabilities` | `capabilities` | 始终可用 —— 展示 bridge 实际转发了什么 |
 | 16 | `get-user-context` | `user context` | 若身份未转发则返回 `user: null` |
-| 17 | `audit-warehouse-inventory` | `progress`、`logging` | 客户端不显式请求时保持静默 |
+| 17 | `audit-warehouse-inventory` | `progress` | 客户端不发送 progressToken 时保持静默 |
 
 ---
 
@@ -178,20 +178,14 @@ Hermes 就能把宿主目录暴露给服务端。
 
 返回 `ctx.client.user()` —— subject、locale、时区、位置。用于验证 bridge 是否转发了宿主的用户身份。
 
-### 进度与日志（`audit-warehouse-inventory`）
+### 进度（`audit-warehouse-inventory`）
 
 按批次核对某仓库的盘点库存与商品目录——这是真实意义上的慢操作，每批都要等待该仓库系统返回数据。
-工具返回差异清单与汇总，并为每批上报一次进度、输出一条结构化日志。
+工具返回差异清单与汇总，并为每批上报一次进度。
 
-两条通道都是**按需开启、默认关闭**（2026-07-28 语义）：
-
-| 选项 | 位置 | 缺省时的行为 |
-|------|------|--------------|
-| `progressToken` | `tools/call` 的 `_meta` | 不发送 `notifications/progress`，响应为普通 JSON |
-| `io.modelcontextprotocol/logLevel` | `tools/call` 的 `_meta` | 完全不发送 `notifications/message`（规范禁止在缺省时发送） |
-
-日志只产出 `info` 级别，因此请求高于 `info` 的级别（`notice`…`emergency`）会抑制日志，但仍可正常接收进度。
-结果中的 `note` 会说明实际使用了哪条通道。
+进度**按需开启、默认关闭**（2026-07-28 语义）：`tools/call` 的 `_meta` 中没有 `progressToken` 时，
+不发送任何 `notifications/progress`，响应为普通 JSON。该工具从不发送 `notifications/message`，
+因此只带 `io.modelcontextprotocol/logLevel` 的请求仍走 JSON 路径。
 
 ### 位置搜索的默认值（`get-location-info`）
 
